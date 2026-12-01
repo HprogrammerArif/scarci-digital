@@ -68,6 +68,7 @@ export async function saveLead(input: NewLead): Promise<Lead> {
   }
 
   await notifyNewLead(lead);
+  await maybeSendAutoReply(lead);
   return lead;
 }
 
@@ -106,12 +107,16 @@ export function leadSourceLabel(source: LeadSource): string {
 
 /**
  * Optional email alert through Resend (https://resend.com).
- * Set RESEND_API_KEY, LEAD_NOTIFICATION_EMAIL, and optionally LEAD_FROM_EMAIL.
+ * Set RESEND_API_KEY, LEAD_NOTIFICATION_EMAIL (comma-separated supported),
+ * and optionally LEAD_FROM_EMAIL.
  */
 async function notifyNewLead(lead: Lead): Promise<void> {
-  const apiKey = process.env.RESEND_API_KEY;
-  const to = process.env.LEAD_NOTIFICATION_EMAIL;
-  if (!apiKey || !to) return;
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  const toList = (process.env.LEAD_NOTIFICATION_EMAIL || "")
+    .split(",")
+    .map((e) => e.trim())
+    .filter(Boolean);
+  if (!apiKey || toList.length === 0) return;
 
   const from =
     process.env.LEAD_FROM_EMAIL || "Scarci Digital <onboarding@resend.dev>";
@@ -142,10 +147,10 @@ async function notifyNewLead(lead: Lead): Promise<void> {
       },
       body: JSON.stringify({
         from,
-        to: [to],
+        to: toList,
         reply_to: lead.email || undefined,
         subject: `New lead: ${lead.name || lead.email || lead.phone || "website visitor"}`,
-        text: `${rows}\n\nManage leads: ${SITE_CONFIG.url}/admin/leads`,
+        text: `${rows}\n\nManage leads: ${SITE_CONFIG.url}/admin/leads\nReply in inbox: ${SITE_CONFIG.url}/admin/inbox`,
       }),
     });
     if (!res.ok) {
@@ -153,5 +158,37 @@ async function notifyNewLead(lead: Lead): Promise<void> {
     }
   } catch (error) {
     console.error("Lead email failed:", error);
+  }
+}
+
+/**
+ * Optional branded confirmation reply to new contact form leads.
+ * Opt-in via LEAD_AUTO_REPLY=true. Also logs the reply into /admin/inbox.
+ */
+async function maybeSendAutoReply(lead: Lead): Promise<void> {
+  if (
+    process.env.LEAD_AUTO_REPLY !== "true" ||
+    !process.env.RESEND_API_KEY?.trim() ||
+    lead.source !== "contact-form" ||
+    !lead.email
+  ) {
+    return;
+  }
+
+  try {
+    const { sendOutboundEmail } = await import("@/lib/emails");
+    const firstName = lead.name?.split(/\s+/)[0] || "there";
+    const bookingLine = SITE_CONFIG.bookingUrl
+      ? `\n\nWant to pick a time right away? Book a free 30-minute consultation here:\n${SITE_CONFIG.bookingUrl}`
+      : "";
+
+    await sendOutboundEmail({
+      to: lead.email,
+      subject: `We received your inquiry — ${SITE_CONFIG.name}`,
+      leadId: lead.id,
+      bodyText: `Hi ${firstName},\n\nThanks for reaching out to ${SITE_CONFIG.name}. We received your message and a partner will reply within 1 business day.${bookingLine}\n\nBest,\nThe ${SITE_CONFIG.name} Team\n${SITE_CONFIG.contact.email}`,
+    });
+  } catch (error) {
+    console.error("Lead auto-reply failed:", error);
   }
 }

@@ -5,6 +5,17 @@ import { ExternalLink, LogOut, AlertTriangle } from "lucide-react";
 import { AdminNav } from "@/components/admin/admin-nav";
 import { logoutAction } from "@/app/admin/actions";
 import { getStorageMode } from "@/lib/store";
+import { getUnreadEmailCount } from "@/lib/emails";
+
+async function AdminNavWithBadges() {
+  let unreadCount = 0;
+  try {
+    unreadCount = await getUnreadEmailCount();
+  } catch {
+    unreadCount = 0;
+  }
+  return <AdminNav unreadCount={unreadCount} />;
+}
 
 function StorageBanner() {
   const mode = getStorageMode();
@@ -51,8 +62,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </form>
           </div>
         </div>
-        <Suspense>
-          <AdminNav />
+        <Suspense
+          fallback={
+            <div className="flex lg:flex-col gap-1" aria-hidden="true">
+              <div className="h-9 rounded-lg bg-white/5" />
+              <div className="h-9 rounded-lg bg-white/5" />
+              <div className="h-9 rounded-lg bg-white/5" />
+            </div>
+          }
+        >
+          <AdminNavWithBadges />
         </Suspense>
         <div className="hidden lg:block pt-6 border-t border-white/10 space-y-1">
           <a

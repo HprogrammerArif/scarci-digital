@@ -15,6 +15,12 @@ import { requireAdmin } from "@/lib/admin-auth";
 import { CONTENT, readFaqs, readProjects, readTestimonials } from "@/lib/content";
 import { kvSetJSON, StorageNotConfiguredError } from "@/lib/store";
 import { LEAD_STATUSES, deleteLead, updateLead } from "@/lib/leads";
+import {
+  archiveThread,
+  deleteThread,
+  markThreadRead,
+  sendOutboundEmail,
+} from "@/lib/emails";
 import type { Project } from "@/data/projects";
 import type { Testimonial } from "@/data/testimonials";
 import type { FAQ } from "@/data/faq";
@@ -333,4 +339,80 @@ export async function deleteLeadAction(formData: FormData) {
   await requireAdmin();
   await deleteLead(str(formData, "id"));
   redirect("/admin/leads?deleted=1");
+}
+
+// ---------- inbox emails ----------
+
+const sendEmailSchema = z.object({
+  to: z.string().email("Please enter a valid recipient email address"),
+  subject: z.string().min(1, "Subject is required").max(500),
+  body: z.string().min(1, "Message body is required").max(50000),
+});
+
+export async function sendEmailAction(
+  _prev: ActionState,
+  formData: FormData
+): Promise<ActionState> {
+  await requireAdmin();
+  let redirectThreadId: string | undefined;
+  try {
+    const parsed = sendEmailSchema.parse({
+      to: str(formData, "to"),
+      subject: str(formData, "subject"),
+      body: str(formData, "body"),
+    });
+    const threadId = str(formData, "threadId") || undefined;
+    const leadId = str(formData, "leadId") || undefined;
+    const mode = str(formData, "mode");
+
+    const sent = await sendOutboundEmail({
+      to: parsed.to,
+      subject: parsed.subject,
+      bodyText: parsed.body,
+      threadId,
+      leadId,
+    });
+
+    if (mode === "compose") {
+      redirectThreadId = sent.threadId;
+    } else {
+      refresh();
+      return { success: "Reply sent from hello@scarcidigital.com." };
+    }
+  } catch (error) {
+    return { error: errorMessage(error) };
+  }
+
+  if (redirectThreadId) {
+    redirect(`/admin/inbox?thread=${encodeURIComponent(redirectThreadId)}&sent=1`);
+  }
+}
+
+export async function markThreadReadAction(formData: FormData) {
+  await requireAdmin();
+  const threadId = str(formData, "threadId");
+  const read = str(formData, "read") === "true";
+  if (threadId) {
+    await markThreadRead(threadId, read);
+    refresh();
+  }
+}
+
+export async function archiveThreadAction(formData: FormData) {
+  await requireAdmin();
+  const threadId = str(formData, "threadId");
+  const archived = str(formData, "archived") === "true";
+  if (threadId) {
+    await archiveThread(threadId, archived);
+  }
+  redirect(archived ? "/admin/inbox?archived=1" : `/admin/inbox?thread=${encodeURIComponent(threadId)}`);
+}
+
+export async function deleteThreadAction(formData: FormData) {
+  await requireAdmin();
+  const threadId = str(formData, "id");
+  if (threadId) {
+    await deleteThread(threadId);
+  }
+  redirect("/admin/inbox?deleted=1");
 }

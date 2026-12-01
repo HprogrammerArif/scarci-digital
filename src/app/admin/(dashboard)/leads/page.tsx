@@ -1,7 +1,8 @@
 import Link from "next/link";
-import { Mail, Phone, Building2, Clock } from "lucide-react";
+import { Mail, Phone, Building2, Clock, Reply, MessageSquare } from "lucide-react";
 import { requireAdmin } from "@/lib/admin-auth";
 import { LEAD_STATUSES, listLeads, leadSourceLabel, type LeadStatus } from "@/lib/leads";
+import { getLeadEmailThreadMap } from "@/lib/emails";
 import { deleteLeadAction, updateLeadAction } from "@/app/admin/actions";
 import {
   ActionForm,
@@ -29,7 +30,10 @@ export default async function LeadsPage({
 }) {
   await requireAdmin();
   const { status } = await searchParams;
-  const all = await listLeads();
+  const [all, threadMap] = await Promise.all([
+    listLeads(),
+    getLeadEmailThreadMap(),
+  ]);
   const filter = LEAD_STATUSES.includes(status as LeadStatus) ? (status as LeadStatus) : undefined;
   const leads = filter
     ? all.filter((l) => l.status === filter)
@@ -71,7 +75,22 @@ export default async function LeadsPage({
         </p>
       ) : (
         <ul className="space-y-4">
-          {leads.map((lead) => (
+          {leads.map((lead) => {
+            const emailKey = lead.email?.trim().toLowerCase();
+            const linkedThread = emailKey ? threadMap[emailKey] : undefined;
+            const replyHref = lead.email
+              ? linkedThread
+                ? `/admin/inbox?thread=${encodeURIComponent(linkedThread.threadId)}`
+                : `/admin/inbox?compose=1&to=${encodeURIComponent(lead.email)}&subject=${encodeURIComponent(
+                    lead.service
+                      ? `Re: Your ${lead.service} inquiry — Scarci Digital`
+                      : "Re: Your inquiry — Scarci Digital"
+                  )}&leadId=${encodeURIComponent(lead.id)}${
+                    lead.name ? `&name=${encodeURIComponent(lead.name)}` : ""
+                  }`
+              : null;
+
+            return (
             <li key={lead.id} className="rounded-xl border border-white/10 bg-[#0A1628] p-5 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="space-y-1">
@@ -100,9 +119,32 @@ export default async function LeadsPage({
                     </span>
                   </div>
                 </div>
-                <span className={cn("px-2.5 py-0.5 rounded-full border text-xs font-semibold capitalize", STATUS_STYLES[lead.status])}>
-                  {lead.status}
-                </span>
+                <div className="flex items-center gap-2">
+                  {replyHref && (
+                    <Link
+                      href={replyHref}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/35 px-3 py-1 text-xs font-semibold text-blue-200 transition-colors"
+                    >
+                      {linkedThread ? (
+                        <>
+                          <MessageSquare className="w-3.5 h-3.5" />
+                          Inbox ({linkedThread.messageCount})
+                          {linkedThread.unreadCount > 0 && (
+                            <span className="w-1.5 h-1.5 rounded-full bg-blue-400" />
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <Reply className="w-3.5 h-3.5" />
+                          Reply via Email
+                        </>
+                      )}
+                    </Link>
+                  )}
+                  <span className={cn("px-2.5 py-0.5 rounded-full border text-xs font-semibold capitalize", STATUS_STYLES[lead.status])}>
+                    {lead.status}
+                  </span>
+                </div>
               </div>
 
               <dl className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
@@ -152,7 +194,8 @@ export default async function LeadsPage({
                 </ConfirmForm>
               </div>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </div>
